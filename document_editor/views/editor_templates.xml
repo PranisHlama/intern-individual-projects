@@ -11,7 +11,7 @@
 
                 <link
                     rel="stylesheet"
-                    href="/document_editor/static/src/css/onlyoffice_editor.css"
+                    t-attf-href="/document_editor/static/src/css/onlyoffice_editor.css?v={{asset_version}}"
                 />
 
                 <script
@@ -48,7 +48,7 @@
 
                 <script
                     type="text/javascript"
-                    src="/document_editor/static/src/js/onlyoffice_editor.js"
+                    t-attf-src="/document_editor/static/src/js/onlyoffice_editor.js?v={{asset_version}}"
                 />
 
             </body>
@@ -66,7 +66,7 @@
 
                 <link
                     rel="stylesheet"
-                    href="/document_editor/static/src/css/onlyoffice_editor.css"
+                    t-attf-href="/document_editor/static/src/css/onlyoffice_editor.css?v={{asset_version}}"
                 />
                 <link
                     rel="stylesheet"

@@ -23,50 +23,33 @@ import requests
 from odoo import _, http
 from odoo.http import request
 
-from .common import get_file_binary, get_param, json_response, text_response
+from .common import (
+    MIMETYPES,
+    asset_version,
+    get_file_binary,
+    get_param,
+    json_response,
+    text_response,
+)
 
 _logger = logging.getLogger(__name__)
 
-OOXML = "application/vnd.openxmlformats-officedocument."
-
 # Extension -> ONLYOFFICE editor and how to validate a returned file.
 OFFICE_FILE_TYPES = {
-    "docx": {
-        "document_type": "word",
-        "mimetype": OOXML + "wordprocessingml.document",
-        "label": "DOCX",
-        "binary_type": "ooxml",
-    },
-    "md": {
-        "document_type": "word",
-        "mimetype": "text/markdown; charset=utf-8",
-        "label": "Markdown",
-        "binary_type": "text",
-    },
-    "xlsx": {
-        "document_type": "cell",
-        "mimetype": OOXML + "spreadsheetml.sheet",
-        "label": "XLSX",
-        "binary_type": "ooxml",
-    },
-    "csv": {
-        "document_type": "cell",
-        "mimetype": "text/csv; charset=utf-8",
-        "label": "CSV",
-        "binary_type": "text",
-    },
-    "pdf": {
-        "document_type": "pdf",
-        "mimetype": "application/pdf",
-        "label": "PDF",
-        "binary_type": "pdf",
-    },
-    "pptx": {
-        "document_type": "slide",
-        "mimetype": OOXML + "presentationml.presentation",
-        "label": "PPTX",
-        "binary_type": "ooxml",
-    },
+    ext: {
+        "document_type": document_type,
+        "mimetype": MIMETYPES[ext],
+        "label": label,
+        "binary_type": binary_type,
+    }
+    for ext, document_type, label, binary_type in (
+        ("docx", "word", "DOCX", "ooxml"),
+        ("md", "word", "Markdown", "text"),
+        ("xlsx", "cell", "XLSX", "ooxml"),
+        ("csv", "cell", "CSV", "text"),
+        ("pdf", "pdf", "PDF", "pdf"),
+        ("pptx", "slide", "PPTX", "ooxml"),
+    )
 }
 
 # ONLYOFFICE downloads the file once, when a session starts.
@@ -81,9 +64,6 @@ def get_extension(filename):
 
 
 class DocumentEditorController(http.Controller):
-    # Kept as an attribute for code that used to read it from here.
-    OFFICE_FILE_TYPES = OFFICE_FILE_TYPES
-
     # ---------------------------------------------------------
     # HELPERS
     # ---------------------------------------------------------
@@ -177,19 +157,23 @@ class DocumentEditorController(http.Controller):
         }
         return jwt.encode(payload, secret, algorithm="HS256")
 
-    def _decode_callback_token(self, file_record, token):
-        """Payload of our callback token if valid for this file."""
+    def _decode_jwt(self, token):
+        """Payload of a JWT signed with the editor secret, else False."""
         secret = self._get_editor_secret()
 
         if not secret or not token:
             return False
 
         try:
-            payload = jwt.decode(token, secret, algorithms=["HS256"])
+            return jwt.decode(token, secret, algorithms=["HS256"])
         except jwt.InvalidTokenError:
             return False
 
-        if payload.get("purpose") != "dms_callback":
+    def _decode_callback_token(self, file_record, token):
+        """Payload of our callback token if valid for this file."""
+        payload = self._decode_jwt(token)
+
+        if not payload or payload.get("purpose") != "dms_callback":
             return False
 
         try:
@@ -216,14 +200,9 @@ class DocumentEditorController(http.Controller):
 
     def _decode_onlyoffice_callback_token(self, file_record, token, callback_data):
         """Validate a JWT signed by ONLYOFFICE and bind it to this file."""
-        secret = self._get_editor_secret()
+        payload = self._decode_jwt(token)
 
-        if not secret or not token:
-            return False
-
-        try:
-            payload = jwt.decode(token, secret, algorithms=["HS256"])
-        except jwt.InvalidTokenError:
+        if not payload:
             return False
 
         claims = payload.get("payload", payload)
@@ -362,38 +341,21 @@ class DocumentEditorController(http.Controller):
 
     def _download_edited_file(self, data, dms_file, extension, file_info):
         """Fetch and validate the edited file a save callback points to."""
-        callback_file_type = (data.get("filetype") or "").lower().lstrip(".")
+        returned_type = (data.get("filetype") or "").lower().lstrip(".") or extension
         edited_url = data.get("url")
 
         if not edited_url:
             raise ValueError("ONLYOFFICE did not provide an edited document URL.")
 
         # With assemblyFormatAsOrigin ONLYOFFICE returns the original format.
-        if callback_file_type and callback_file_type != extension:
-            if extension == "csv":
-                _logger.warning(
-                    "ONLYOFFICE returned %s for CSV file %s. Attempting "
-                    "conversion back to CSV is required.",
-                    callback_file_type,
-                    dms_file.id,
-                )
-            elif extension == "md":
-                # DOCX is expected: it is converted back to Markdown below.
-                if callback_file_type != "docx":
-                    raise ValueError(
-                        f"ONLYOFFICE returned {callback_file_type} instead of "
-                        f"Markdown for {dms_file.name}."
-                    )
-            elif extension == "pdf":
-                raise ValueError(
-                    f"ONLYOFFICE returned {callback_file_type} instead of "
-                    f"PDF for {dms_file.name}."
-                )
-            else:
-                raise ValueError(
-                    "ONLYOFFICE returned an unexpected file type: "
-                    f"{callback_file_type}. Expected {extension}."
-                )
+        # Markdown is the exception: it is edited as DOCX, converted back below.
+        if returned_type != extension and (extension, returned_type) != ("md", "docx"):
+            raise ValueError(
+                f"ONLYOFFICE returned {returned_type} instead of {extension} "
+                f"for {dms_file.name}. Enable assemblyFormatAsOrigin in the "
+                "ONLYOFFICE server configuration so the original format is "
+                "returned on save."
+            )
 
         download_url = self._get_edited_file_url(edited_url)
 
@@ -409,37 +371,12 @@ class DocumentEditorController(http.Controller):
         response.raise_for_status()
         binary = response.content
 
-        returned_type = callback_file_type or extension
-
         # ONLYOFFICE edits Markdown as DOCX and cannot save it back as
         # Markdown, so convert the edited DOCX with its conversion service.
-        if extension == "md" and returned_type == "docx":
+        if returned_type != extension:
             binary = self._convert_with_onlyoffice(download_url, "docx", "md")
-            returned_type = "md"
 
-        if extension == "csv" and returned_type != "csv":
-            if returned_type != "xlsx":
-                raise ValueError(
-                    f"ONLYOFFICE returned an unsupported format "
-                    f"({returned_type}) while saving a CSV file."
-                )
-            if not binary.startswith(b"PK"):
-                raise ValueError(
-                    "ONLYOFFICE returned invalid XLSX data for CSV conversion."
-                )
-            raise ValueError(
-                "CSV was opened successfully, but ONLYOFFICE returned XLSX "
-                "instead of CSV. Enable assemblyFormatAsOrigin in the "
-                "ONLYOFFICE server configuration so the original CSV format "
-                "is returned on save."
-            )
-
-        returned_info = OFFICE_FILE_TYPES.get(returned_type)
-
-        if not returned_info:
-            raise ValueError(f"Unsupported returned file type: {returned_type}")
-
-        self._validate_binary(binary, returned_info, returned_type)
+        self._validate_binary(binary, file_info, extension)
         return binary
 
     def _save_edited_file(self, dms_file, binary, editor_user, file_info):
@@ -537,6 +474,7 @@ class DocumentEditorController(http.Controller):
                 "config_url": f"/document_editor/dms/config/{dms_file.id}",
                 "onlyoffice_url": onlyoffice_url.rstrip("/"),
                 "return_url": f"/odoo/action-{dms_action.id}/{dms_file.id}",
+                "asset_version": asset_version(),
             },
         )
 

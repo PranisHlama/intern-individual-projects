@@ -3,7 +3,6 @@ import html
 import io
 import json
 import logging
-import os
 import re
 import zipfile
 from urllib.parse import quote
@@ -12,63 +11,35 @@ from odoo import _, http
 from odoo.exceptions import AccessError
 from odoo.http import request
 
-from .common import get_file_binary, json_response
+from .common import (
+    MIMETYPES,
+    asset_version,
+    get_file_binary,
+    json_response,
+    text_response,
+)
 
 _logger = logging.getLogger(__name__)
 
 # Extension -> editor shown in the browser. `signature` is the header an
 # uploaded file must have: DOCX, XLSX and PPTX are ZIP containers.
 BROWSER_EDITORS = {
-    "docx": {
-        "name": "SuperDoc",
-        "template": "document_editor.superdoc_editor_page",
-        "mimetype": (
-            "application/vnd.openxmlformats-officedocument."
-            "wordprocessingml.document"
-        ),
-        "signature": b"PK",
-    },
-    "xlsx": {
-        "name": "BetterOffice",
-        "template": "document_editor.betteroffice_editor_page",
-        "mimetype": (
-            "application/vnd.openxmlformats-officedocument."
-            "spreadsheetml.sheet"
-        ),
-        "signature": b"PK",
-    },
-    "pptx": {
-        "name": "BetterOffice",
-        "template": "document_editor.betteroffice_editor_page",
-        "mimetype": (
-            "application/vnd.openxmlformats-officedocument."
-            "presentationml.presentation"
-        ),
-        "signature": b"PK",
-    },
-    "pdf": {
-        "name": "PDF.js",
-        "template": "document_editor.pdfjs_editor_page",
-        "mimetype": "application/pdf",
-        "signature": b"%PDF",
-    },
+    ext: {
+        "name": name,
+        "template": f"document_editor.{template}_editor_page",
+        "mimetype": MIMETYPES[ext],
+        "signature": signature,
+    }
+    for ext, name, template, signature in (
+        ("docx", "SuperDoc", "superdoc", b"PK"),
+        ("xlsx", "BetterOffice", "betteroffice", b"PK"),
+        ("pptx", "BetterOffice", "betteroffice", b"PK"),
+        ("pdf", "PDF.js", "pdfjs", b"%PDF"),
+    )
 }
 
 # Refuse uploads larger than this to avoid filling memory.
 MAX_FILE_SIZE = 100 * 1024 * 1024
-
-STATIC_SRC = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "src")
-
-
-def _asset_version():
-    """Changes whenever an editor JS/CSS file changes. Odoo lets browsers
-    cache static files for a week, so the editor URLs carry this as ?v= to
-    stop a browser from mixing a new page with old cached scripts."""
-    return str(max(
-        int(entry.stat().st_mtime)
-        for folder in ("js", "css")
-        for entry in os.scandir(os.path.join(STATIC_SRC, folder))
-    ))
 
 
 class BrowserEditorController(http.Controller):
@@ -114,8 +85,9 @@ class BrowserEditorController(http.Controller):
         # ONLYOFFICE's final save would overwrite changes made here.
         if dms_file._onlyoffice_session_open():
             return dms_file, editor, _(
-                "This document is open in ONLYOFFICE. "
-                "Close it there before using this editor."
+                "This document is open in ONLYOFFICE, or ONLYOFFICE is still "
+                "saving it after being closed (up to about 30 seconds). "
+                "Close it there and try again shortly."
             ), 423
 
         return dms_file, editor, None, 200
@@ -154,11 +126,7 @@ class BrowserEditorController(http.Controller):
         dms_file, editor, error, status = self._get_editable_file(file_id)
 
         if error:
-            return request.make_response(
-                error,
-                headers=[("Content-Type", "text/plain; charset=utf-8")],
-                status=status,
-            )
+            return text_response(error, status)
 
         dms_action = request.env.ref("dms.action_dms_file")
 
@@ -182,7 +150,7 @@ class BrowserEditorController(http.Controller):
                 "user_email": request.env.user.email or "",
                 "return_url": f"/odoo/action-{dms_action.id}/{dms_file.id}",
                 "font_families": font_families,
-                "asset_version": _asset_version(),
+                "asset_version": asset_version(),
             },
         )
 
@@ -200,12 +168,12 @@ class BrowserEditorController(http.Controller):
         dms_file, editor, error, status = self._get_editable_file(file_id)
 
         if error:
-            return request.make_response(error, status=status)
+            return text_response(error, status)
 
         binary = get_file_binary(dms_file)
 
         if not binary:
-            return request.make_response(_("File has no content."), status=404)
+            return text_response(_("File has no content."), 404)
 
         return request.make_response(
             binary,

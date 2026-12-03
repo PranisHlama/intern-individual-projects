@@ -2,27 +2,37 @@ document.addEventListener("DOMContentLoaded", async () => {
     const container = document.getElementById("onlyoffice-editor");
     const backButton = document.getElementById("back-to-odoo");
 
-    let docEditor = null;
-    let hasUnsavedChanges = false;
-    let auditSent = false;
-
-    const getReturnUrl = () => {
-        return backButton?.dataset.returnUrl || "";
-    };
-
     if (!container) {
         return;
     }
 
-    const configUrl = container.dataset.configUrl;
+    let docEditor = null;
+    let hasUnsavedChanges = false;
+    let auditSent = false;
+
+    // Back to the Odoo page the user came from, reloaded; else the file's
+    // form. replace: browser Back won't reopen the editor.
+    const goBack = () => {
+        const from = document.referrer ? new URL(document.referrer) : null;
+        window.location.replace(
+            from?.origin === location.origin && from.pathname.startsWith("/odoo")
+                ? from.href
+                : backButton.dataset.returnUrl
+        );
+    };
+
+    // Let ONLYOFFICE ask about unsaved changes first; it then calls
+    // onRequestClose.
+    backButton.addEventListener("click", (event) => {
+        event.preventDefault();
+        docEditor ? docEditor.requestClose() : goBack();
+    });
 
     try {
-        const response = await fetch(configUrl);
+        const response = await fetch(container.dataset.configUrl);
 
         if (!response.ok) {
-            throw new Error(
-                `Config request failed: ${response.status}`
-            );
+            throw new Error(`Config request failed: ${response.status}`);
         }
 
         const config = await response.json();
@@ -32,132 +42,58 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         if (typeof DocsAPI === "undefined") {
-            throw new Error(
-                "ONLYOFFICE DocsAPI is not available."
-            );
+            throw new Error("ONLYOFFICE DocsAPI is not available.");
         }
 
+        // Note in the chatter that the user left with unsaved edits.
         const sendUnsavedAudit = () => {
             if (!hasUnsavedChanges || auditSent) {
                 return;
             }
 
-            const auditUrl = config.unsavedAuditUrl;
-
-            if (!auditUrl) {
-                console.error(
-                    "Unsaved audit URL is missing."
-                );
-                return;
-            }
-
             auditSent = true;
+            const payload = JSON.stringify({ event: "unsaved_edit" });
+            const blob = new Blob([payload], { type: "application/json" });
 
-            const payload = JSON.stringify({
-                event: "unsaved_edit",
-            });
-
-            const blob = new Blob(
-                [payload],
-                {
-                    type: "application/json",
-                }
-            );
-
-            const beaconSent = navigator.sendBeacon(
-                auditUrl,
-                blob
-            );
-
-            if (!beaconSent) {
-                fetch(auditUrl, {
+            if (!navigator.sendBeacon(config.unsavedAuditUrl, blob)) {
+                fetch(config.unsavedAuditUrl, {
                     method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
+                    headers: { "Content-Type": "application/json" },
                     body: payload,
                     keepalive: true,
                 }).catch((error) => {
-                    console.error(
-                        "Unsaved audit request failed:",
-                        error
-                    );
+                    console.error("Unsaved audit request failed:", error);
                 });
             }
         };
 
-        // Make sure the events object exists.
-        config.events = config.events || {};
-
-        // Detect when the current user modifies the document.
-        config.events.onDocumentStateChange = (event) => {
-            hasUnsavedChanges = event.data === true;
+        config.events = {
+            onDocumentStateChange: (event) => {
+                hasUnsavedChanges = event.data === true;
+            },
+            onRequestClose: () => {
+                sendUnsavedAudit();
+                goBack();
+            },
         };
 
-        // Called after ONLYOFFICE confirms that the editor
-        // should be closed.
-        config.events.onRequestClose = () => {
-            sendUnsavedAudit();
-
-            const returnUrl = getReturnUrl();
-
-            if (!returnUrl) {
-                console.error("Back URL is missing.");
-                return;
-            }
-
-            window.location.href = returnUrl;
-        };
-
-        // Enable ONLYOFFICE's own close button.
-        config.editorConfig = config.editorConfig || {};
-
-        config.editorConfig.customization =
-            config.editorConfig.customization || {};
-
+        // ONLYOFFICE's own close button.
         config.editorConfig.customization.close = {
             visible: true,
             text: "Close",
         };
 
-        // Create the editor.
-        docEditor = new DocsAPI.DocEditor(
-            "onlyoffice-editor",
-            config
-        );
-
-        // Do not navigate directly.
-        // Let ONLYOFFICE check for unsaved changes first.
-        if (backButton) {
-            backButton.addEventListener("click", (event) => {
-                event.preventDefault();
-
-                const returnUrl = getReturnUrl();
-
-                if (!returnUrl) {
-                    console.error("Back URL is missing.");
-                    return;
-                }
-
-                if (docEditor) {
-                    docEditor.requestClose();
-                } else {
-                    window.location.href = returnUrl;
-                }
-            });
-        }
-
+        docEditor = new DocsAPI.DocEditor("onlyoffice-editor", config);
     } catch (error) {
-        console.error(
-            "ONLYOFFICE initialization failed:",
-            error
-        );
+        console.error("ONLYOFFICE initialization failed:", error);
 
-        container.innerHTML = `
-            <div style="padding: 30px; font-family: sans-serif;">
-                <h2>Unable to open document</h2>
-                <p>${error.message}</p>
-            </div>
-        `;
+        const box = document.createElement("div");
+        box.style.cssText = "padding: 30px; font-family: sans-serif;";
+        const title = document.createElement("h2");
+        title.textContent = "Unable to open document";
+        const text = document.createElement("p");
+        text.textContent = error.message;
+        box.append(title, text);
+        container.replaceChildren(box);
     }
 });
