@@ -2,7 +2,7 @@ import jwt
 import requests
 
 from odoo import fields, models
-from odoo.exceptions import AccessError, UserError
+from odoo.exceptions import UserError
 
 
 class DmsFile(models.Model):
@@ -58,14 +58,20 @@ class DmsFile(models.Model):
                 f"{server}/coauthoring/CommandService.ashx",
                 json={**body, "token": token},
                 headers={"Authorization": f"Bearer {token}"},
-                timeout=10,
+                # Short: ONLYOFFICE answers `info` for a live key only after
+                # calling back into Odoo, which a single busy worker can't serve.
+                timeout=3,
             ).json()
         except (requests.RequestException, ValueError):
             # Unreachable: keep blocking, its pending save could overwrite edits.
             return True
 
-        # Error 1: ONLYOFFICE has no document with this key, the session ended.
-        if result.get("error") == 1:
+        # Error 1 means the key is unknown. A successful info response with
+        # no users also means nobody is editing: ONLYOFFICE can retain a
+        # cached document key after the last editor has left.
+        if result.get("error") == 1 or (
+            result.get("error") == 0 and result.get("users") == []
+        ):
             self.sudo().write({"onlyoffice_key": False, "onlyoffice_checksum": False})
             return False
         return True
@@ -75,56 +81,24 @@ class DmsFile(models.Model):
         if any(record._onlyoffice_session_open() for record in self):
             raise UserError(
                 self.env._(
-                    "This document is open in ONLYOFFICE. "
-                    "Close it there before locking it."
+                    "This document is open in ONLYOFFICE, or ONLYOFFICE is "
+                    "still saving it after being closed (up to about 30 "
+                    "seconds). Close it there and try again shortly."
                 )
             )
         return super().lock()
 
+    # Type, permission and lock checks happen in the open routes.
     def action_open_onlyoffice(self):
-        self.ensure_one()
-
-        supported_extensions = {
-            # Document editor
-            "docx",
-            "md",
-
-            # Spreadsheet editor
-            "xlsx",
-            "csv",
-
-            # Presentation editor
-            "pptx",
-
-            # PDF editor
-            "pdf",
-        }
-
-        extension = (self.extension or "").lower()
-
-        if extension not in supported_extensions:
-            raise AccessError(
-                "ONLYOFFICE editing is available for "
-                "DOCX, XLSX, PPTX, CSV, PDF and Markdown files."
-            )
-
-        if not self.permission_write:
-            raise AccessError(
-                "You do not have permission to edit this document."
-            )
-
-        return {
-            "type": "ir.actions.act_url",
-            "url": f"/document_editor/dms/open/{self.id}",
-            "target": "self",
-        }
+        return self._open_editor_url("dms")
 
     def action_open_browser_editor(self):
-        # Type, permission and lock checks happen in the open route.
-        self.ensure_one()
+        return self._open_editor_url("browser")
 
+    def _open_editor_url(self, editor):
+        self.ensure_one()
         return {
             "type": "ir.actions.act_url",
-            "url": f"/document_editor/browser/open/{self.id}",
+            "url": f"/document_editor/{editor}/open/{self.id}",
             "target": "self",
         }

@@ -135,7 +135,13 @@ export async function startEditorPage(openEditor) {
         }
 
         hasUnsavedChanges = false;
-        window.location.href = returnUrl;
+        // Back to the Odoo page the user came from, reloaded; else the form.
+        const from = document.referrer ? new URL(document.referrer) : null;
+        window.location.replace(
+            from?.origin === location.origin && from.pathname.startsWith("/odoo")
+                ? from.href
+                : returnUrl
+        );
     });
 
     try {
