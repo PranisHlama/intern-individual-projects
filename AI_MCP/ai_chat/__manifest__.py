@@ -12,7 +12,11 @@
         "stock",
     ],
 
-    "data": [],
+    "data": [
+        "security/groups.xml",
+        "security/tool_permission_access.xml",
+        "views/tool_permission_views.xml",
+    ],
 
     "assets": {
         "web.assets_backend": [

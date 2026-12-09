@@ -1,176 +1,139 @@
-# AI Chat Assistant
+# AI Chat Assistant for Odoo
 
-AI-powered ERP assistant system for Odoo 20. Consists of two parts:
+An AI assistant for Odoo 20, built from two cooperating components: the **`ai_chat` Odoo addon** and a **Node.js/TypeScript harness**. The addon provides the Odoo chat interface and exposes user-authorized ERP information through MCP tools. The harness connects the interface to configured language models, manages conversations and invokes those tools when needed.
 
-- **AI_MCP** - Odoo 20 addon (`ai_chat/`) that exposes ERP data as MCP tools
-- **Harness** - Node.js orchestrator backend (`harness/`) that routes chat messages to LLMs and calls MCP tools
+The project is intended to let Odoo users ask natural-language questions about supported ERP data and company knowledge from the Odoo backend.
 
-Together they let users chat with Odoo using natural language through an MCP (Model Context Protocol) bridge.
+## Components
 
----
+| Component | Location | Responsibility |
+|---|---|---|
+| Odoo addon | [`ai_chat/`](ai_chat/) | OWL chat panel, Odoo-to-harness proxy routes, MCP endpoint, Odoo-backed tools and tool permission mappings. |
+| Harness | [`harness/`](harness/) | Authenticated HTTP API, model selection, LLM requests, MCP client, conversation and model-preference storage. |
 
-# AI_MCP (Odoo 20 Addon)
+## Key Features
 
-Odoo 20 addon that exposes ERP data and operations to an AI assistant through an **MCP (Model Context Protocol) server**. Works with the cafe-ai-harness orchestrator backend to let users chat with Odoo using natural language.
+### Odoo addon
 
-## What It Does
+- **Chat panel:** Odoo backend systray interface for messaging, viewing the current conversation, starting a new conversation, selecting a configured model and rendering basic Markdown.
+- **MCP server:** JSON-RPC endpoint at `/ai_chat/mcp` for initialization, ping, tool discovery and tool execution.
+- **Manufacturing:** List and filter manufacturing orders, or retrieve order details including related BOM lines, work orders, stock moves and scrap records.
+- **Bills of Materials:** List BOMs with supported filters or retrieve BOM components, operations and by-products.
+- **Inventory:** Query stock quantities by product and location, or retrieve product-level on-hand, forecast, incoming, outgoing and free quantities.
+- **Knowledge search:** Search Markdown documents in the configured knowledge directory using a local term-based ranking implementation.
+- **Access controls:** MCP tool visibility and calls use configured Odoo group permissions; tool handlers execute within the identified Odoo user's environment.
 
-- **MCP Server** - JSON-RPC 2.0 endpoint at `/ai_chat/mcp` that exposes Odoo business data as callable tools
-- **Manufacturing Tools** - List and view manufacturing orders, BOM lines, work orders, stock moves, scrap
-- **BOM Tools** - List Bills of Materials and view full BOM detail (components, operations, by-products)
-- **Inventory Tools** - Query stock levels per product/location and product stock summaries
-- **Knowledge Search** - Full-text search over company Markdown documents (TF-IDF)
-- **System** - Ping/health check that returns the current Odoo user
-- **Odoo → Harness Proxy** - JSON-RPC controllers that forward chat messages to the harness backend
+Registered tools: `ping`, `search_knowledge`, `get_manufacturing_orders`, `get_manufacturing_order`, `get_boms`, `get_bom`, `get_stock_levels` and `get_product_stock`.
 
-## MCP Tools Reference
+### Harness
 
-| Tool | Model | Description |
-|------|-------|-------------|
-| `ping` | `res.users` | Health check; returns current Odoo user |
-| `search_knowledge` | Markdown files | Full-text search over company knowledge documents |
-| `get_manufacturing_orders` | `mrp.production` | List manufacturing orders (filter by state, product, dates, user) |
-| `get_manufacturing_order` | `mrp.production` | Full MO detail: header, BOM lines, work orders, stock moves, scrap |
-| `get_boms` | `mrp.bom` | List Bills of Materials (filter by product, type, company, active) |
-| `get_bom` | `mrp.bom` | Full BOM detail: header, components, operations, by-products |
-| `get_stock_levels` | `stock.quant` | Current stock levels per product/location (qty on hand, reserved, available) |
-| `get_product_stock` | `product.product` | Product stock summary (on hand, forecasted, incoming, outgoing, free) |
+- **HTTP API:** Chat, current conversation history, new conversation, model listing and model preference endpoints.
+- **Model registry:** Reads provider and model configuration from `MODELS_CONFIG`. The current adapters implement NVIDIA and Gemini clients.
+- **MCP integration:** Discovers user-visible tools and sends tool calls to the Odoo addon.
+- **Conversation context:** Redis-backed conversation storage with configured TTL and model-aware context-window handling; an in-memory conversation store adapter is also present.
+- **Authentication and logging:** Odoo proxy requests use API-key and Odoo-user headers; request correlation and structured logging are provided by the harness.
 
+## How It Works
 
-## Configuration
+1. The user sends a message from the Odoo chat panel.
+2. The Odoo controller forwards the request and Odoo user ID to the harness.
+3. The harness authenticates the request, resolves the selected model, loads conversation context and provides permitted MCP tools to the model.
+4. If the model requests a tool, the harness calls the Odoo MCP endpoint. Odoo checks its shared internal key, establishes the user's environment, checks tool permissions and queries records using the Odoo ORM (or searches Markdown knowledge files).
+5. The harness passes tool results back to the model and returns the assistant reply to Odoo for display.
 
-Copy `ai_chat/.env.example` to `ai_chat/.env` and fill in values:
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Odoo chat panel
+    participant Proxy as Odoo proxy controller
+    participant Harness
+    participant LLM as Configured language model
+    participant MCP as Odoo MCP endpoint
+    participant ORM as Odoo ORM / knowledge files
 
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `AI_CHAT_MCP_KEY` | Shared secret for MCP auth (must match harness `MCP_INTERNAL_KEY`) | `test` |
-| `AI_CHAT_BACKEND_URL` | Harness backend URL for chat proxying | `http://host.docker.internal:8080` |
-| `AI_CHAT_API_KEY` | API key for Odoo → harness auth | `your-harness-api-key` |
-| `AI_KNOWLEDGE_ROOT` | Root path for knowledge Markdown files | `/mnt/ai_chat_knowledge` |
-
-## Installation
-
-1. Copy the `ai_chat/` folder into your Odoo 20 `addons` path.
-2. Update `__manifest__.py` dependencies if needed (currently: `web`, `mrp`, `stock`).
-3. Configure `ai_chat/.env` with your MCP key and harness backend URL.
-4. Update Odoo's app list and install the **AI Chat** module.
-
-## MCP Endpoint
-
-- **URL:** `http://<odoo-host>:8069/ai_chat/mcp`
-- **Method:** `POST`
-- **Auth headers:**
-  - `X-MCP-Internal-Key` - must match `AI_CHAT_MCP_KEY`
-  - `X-Odoo-User-Id` - integer ID of the Odoo user
-  - `MCP-Protocol-Version` - e.g. `2025-11-25`
-
-
-# cafe-ai-harness (Orchestrator Backend)
-
-Orchestrator service for AI chat. Handles model routing, MCP tool calling, conversation storage and Redis caching.
-
-## What It Does
-
-- **Model Registry** - Loads models from `MODELS_CONFIG`, routes requests to correct provider
-- **MCP Client** - Calls tools on external MCP server (Odoo AI chat)
-- **Conversation Store** - Redis + in-memory fallback with TTL + token-aware sliding window
-- **HTTP API** - Express endpoints for chat, history, model listing, preferences
-
-## Quick Start
-
-### 1. Prerequisites
-- Node.js 20+
-- Redis 7+
-- MCP server running (default `http://localhost:8069/ai_chat/mcp`)
-
-### 2. Install
-```bash
-cd harness
-pnpm install
+    User->>UI: Send message
+    UI->>Proxy: JSON-RPC request
+    Proxy->>Harness: Authenticated chat request + user ID
+    Harness->>LLM: Message, context and permitted tools
+    opt A tool is requested
+        LLM-->>Harness: Tool call
+        Harness->>MCP: JSON-RPC tools/call
+        MCP->>ORM: Query as Odoo user
+        ORM-->>MCP: Result
+        MCP-->>Harness: Tool result
+        Harness->>LLM: Continue with tool result
+    end
+    LLM-->>Harness: Assistant response
+    Harness-->>Proxy: Chat response
+    Proxy-->>UI: JSON-RPC response
+    UI-->>User: Display response
 ```
 
-### 3. Configure
-```bash
-cp .env.example .env
-# Edit .env with your API keys and MCP URL
+## Technology Stack
+
+| Area | Technologies |
+|---|---|
+| ERP addon | Odoo 20, Python, Odoo ORM, XML, OWL, JavaScript |
+| Orchestrator | Node.js 20+, TypeScript, Express |
+| Model clients | NVIDIA and Gemini adapters, configured through `MODELS_CONFIG` |
+| Tool protocol | JSON-RPC 2.0 and MCP |
+| Conversation storage | Redis; an in-memory conversation store adapter is also included |
+| Odoo dependencies | `web`, `mrp` and `stock` |
+| Harness tests | Vitest unit and contract test suites |
+| Addon tests | Odoo transaction tests for manufacturing-order and BOM tools |
+
+## Project Structure
+
+```text
+.
+├── ai_chat/                    # Odoo addon (symlink to the addon source repository)
+│   ├── controllers/             # Odoo proxy and MCP HTTP endpoints
+│   ├── mcp/tools/               # Manufacturing, BOM, inventory, knowledge, system tools
+│   ├── models/                  # Tool permission mapping
+│   ├── security/                # Groups and access rules
+│   ├── static/src/              # OWL chat UI, template and styles
+│   ├── tests/                   # Odoo integration tests
+│   └── __manifest__.py
+├── harness/
+│   ├── src/application/         # Chat, conversation and model use cases
+│   ├── src/domain/              # Entities, ports and domain services
+│   ├── src/infrastructure/      # HTTP, LLM, MCP, storage and configuration adapters
+│   ├── src/container/           # Dependency injection and application entry point
+│   └── tests/                   # Unit and contract tests
+├── docs/                        # Setup and configuration guides
 ```
 
-Required vars:
-| Variable | Description |
-|----------|-------------|
-| `MODELS_CONFIG` | JSON string defining providers + models (see below) |
-| `MCP_URL` | MCP server endpoint |
-| `MCP_INTERNAL_KEY` | Shared secret for MCP auth |
-| `REDIS_HOST`, `REDIS_PORT` | Redis connection |
+## Requirements
 
-### 4. Run
-```bash
-# Development
-pnpm dev
+- **Odoo 20** with the `web`, `mrp` and `stock` modules installed.
+- **Node.js 20 or later** and **pnpm** for the harness.
+- **Redis 7 or later** for the configured harness storage.
+- A configured, reachable language-model provider and model.
+- Network connectivity between Odoo, the harness, Redis and the selected model API as applicable.
 
-# Production build
-pnpm build && pnpm start
-```
+## Configuration and Setup
 
-Server starts on `PORT` (default 8080).
+For step-by-step setup, environment variables, network guidance, updating, and troubleshooting, see the [Configuration and Setup Guide](docs/configuration.md). It covers both the Odoo addon and harness.
 
-## MODELS_CONFIG Format
+## API and MCP Endpoints
 
-Single source of truth for all model settings. No fallbacks.
+The harness HTTP API is consumed by the Odoo proxy. All `/v1` routes require the API key and Odoo-user headers.
 
-```json
-{
-  "providers": [
-    { "id": "nvidia", "baseUrl": "https://integrate.api.nvidia.com/v1", "apiKey": "..." },
-    { "id": "gemini", "baseUrl": "https://generativelanguage.googleapis.com/v1beta", "apiKey": "..." }
-  ],
-  "models": [
-    {
-      "providerId": "nvidia",
-      "modelId": "nvidia/nemotron-3-ultra-550b-a55b",
-      "displayName": "Nemotron 3 Ultra",
-      "capabilities": { "streaming": true, "tools": true, "contextWindow": 4096 },
-      "maxTokens": 100000,
-      "temperature": 0.7,
-      "timeoutMs": 45000,
-      "isDefault": true
-    }
-  ]
-}
-```
+| Method | Harness path | Purpose |
+|---|---|---|
+| `GET` | `/health` | Health check |
+| `POST` | `/v1/chat` | Submit a chat message |
+| `GET` | `/v1/chat/current` | Read the current user's conversation |
+| `DELETE` | `/v1/chat/current` | Start a new conversation by deleting current history |
+| `GET` | `/v1/models` | List configured models |
+| `GET` | `/v1/model/preference` | Read current user's model preference |
+| `POST` | `/v1/model/preference` | Set current user's model preference |
 
-Each model **must** define:
-- `capabilities.contextWindow` - input token limit (history window)
-- `maxTokens` - output token limit (reply length)
-- `temperature` - sampling temperature (0-2)
-- `timeoutMs` - request timeout
+The Odoo MCP endpoint is `POST /ai_chat/mcp`. The harness uses it for MCP initialization, tool discovery and tool execution. It requires `X-MCP-Internal-Key` and `X-Odoo-User-Id` headers; the addon forwards the protocol version header as well.
 
-## API Endpoints
+## Project Status
 
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/chat` | Send message, get response |
-| GET | `/chat/:userId` | Get conversation history |
-| DELETE | `/chat/:userId` | Delete conversation |
-| GET | `/models` | List available models |
-| GET | `/models/preference/:userId` | Get user's model preference |
-| POST | `/models/preference` | Set user's model preference |
+The Odoo addon currently provides the chat panel, proxy routes, MCP endpoint, permission mappings and eight registered tools. The harness provides an authenticated HTTP API, model registry with NVIDIA and Gemini clients, MCP tool execution, Redis-backed conversation and preference storage and model selection. Unit/contract tests exist for the harness; Odoo transaction tests cover manufacturing and BOM MCP tools and require a configured Odoo test database.
 
-## Key Design Decisions
-
-- **Per-model config** - No provider-level defaults; every model declares its own limits
-- **Token-aware context window** - Sliding window uses model's actual `contextWindow`
-- **Redis primary, in-memory fallback** - Conversations survive restarts
-- **DI container** - Clean separation, easy to swap adapters
-
----
-
-## How the Two Parts Work Together
-
-1. User sends a message from the Odoo frontend (`ai_systray` widget).
-2. `ai_chat/controllers/ai_controller.py` proxies the message to the harness backend at `/v1/chat`.
-3. The harness routes the message to the configured LLM with available MCP tools.
-4. If the LLM calls a tool (e.g., `get_boms`), the harness MCP client calls `http://<odoo>:8069/ai_chat/mcp`.
-5. The Odoo MCP server queries the Odoo ORM and returns structured data.
-6. The harness formats the result into human-readable Markdown and returns it to the user.
+Sales-order specifications are present, but sales-order MCP tools are not registered. The current MCP tool set is query-oriented and does not include record-creation or modification tools. Streaming capability is represented in model configuration, but the chat endpoint currently returns a regular JSON response rather than streaming tokens.
 

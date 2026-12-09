@@ -2,6 +2,7 @@ import json
 from typing import Any
 
 from odoo.api import Environment
+from odoo.exceptions import AccessError
 
 from .registry import McpToolRegistry
 from .tools import register_all_tools
@@ -82,6 +83,7 @@ class McpServer:
         if method == "tools/list":
             return self._tools_list(
                 request_id,
+                env,
             )
 
         if method == "tools/call":
@@ -146,13 +148,27 @@ class McpServer:
     def _tools_list(
         self,
         request_id: Any,
+        env: Environment,
     ) -> dict[str, Any]:
+
+        visible_tools = []
+        for tool in self.registry.list_tools():
+            required_groups = self._get_tool_required_groups(
+                env,
+                tool["name"],
+            )
+            if self._has_tool_permission(env, required_groups):
+                visible_tools.append(
+                    {
+                        **tool,
+                        "requiredGroups": required_groups,
+                    }
+                )
 
         return self._success(
             request_id,
             {
-                "tools":
-                    self.registry.list_tools(),
+                "tools": visible_tools,
             },
         )
 
@@ -189,6 +205,39 @@ class McpServer:
                 f"Unknown tool: {name}",
             )
 
+        required_groups = self._get_tool_required_groups(
+            env,
+            name,
+        )
+        if not self._has_tool_permission(env, required_groups):
+            error_payload = {
+                "errorCode": "PERMISSION_DENIED",
+                "message": (
+                    "You don't have permission to execute "
+                    f"tool '{name}'."
+                ),
+                "requiredPermission": required_groups,
+                "suggestedAction": (
+                    "Contact your Odoo administrator to "
+                    "request access."
+                ),
+            }
+            return self._success(
+                request_id,
+                {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                error_payload,
+                                ensure_ascii=False,
+                            ),
+                        },
+                    ],
+                    "isError": True,
+                },
+            )
+
         try:
             result = tool.handler(
                 env,
@@ -208,6 +257,32 @@ class McpServer:
                         },
                     ],
                     "isError": False,
+                },
+            )
+
+        except AccessError as error:
+            error_payload = {
+                "errorCode": "PERMISSION_DENIED",
+                "message": str(error),
+                "requiredPermission": required_groups,
+                "suggestedAction": (
+                    "Contact your Odoo administrator to "
+                    "request access."
+                ),
+            }
+            return self._success(
+                request_id,
+                {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                error_payload,
+                                ensure_ascii=False,
+                            ),
+                        },
+                    ],
+                    "isError": True,
                 },
             )
 
@@ -236,6 +311,31 @@ class McpServer:
             "id": request_id,
             "result": result,
         }
+
+    @staticmethod
+    def _has_tool_permission(
+        env: Environment,
+        required_groups: list[str],
+    ) -> bool:
+        if not required_groups:
+            return True
+
+        for group_xmlid in required_groups:
+            if env.user.has_group(group_xmlid):
+                return True
+
+        return False
+
+    @staticmethod
+    def _get_tool_required_groups(
+        env: Environment,
+        tool_name: str,
+    ) -> list[str]:
+        return (
+            env["ai_chat.tool_permission"]
+            .sudo()
+            .get_required_group_xmlids(tool_name)
+        )
 
 
 mcp_server = McpServer()
