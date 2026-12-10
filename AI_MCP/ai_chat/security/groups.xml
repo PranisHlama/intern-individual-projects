@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="module_category_ai_chat" model="ir.module.category">
+            <field name="name">AI Chat</field>
+            <field name="description">AI Chat access control groups</field>
+            <field name="sequence">90</field>
+        </record>
+
+        <record id="privilege_ai_chat" model="res.groups.privilege">
+            <field name="name">AI Chat</field>
+            <field name="category_id" ref="ai_chat.module_category_ai_chat"/>
+        </record>
+
+        <record id="group_user" model="res.groups">
+            <field name="name">User</field>
+            <field name="sequence">10</field>
+            <field name="privilege_id" ref="ai_chat.privilege_ai_chat"/>
+            <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+        </record>
+
+        <record id="group_inventory_manager" model="res.groups">
+            <field name="name">Inventory Manager</field>
+            <field name="sequence">20</field>
+            <field name="privilege_id" ref="ai_chat.privilege_ai_chat"/>
+            <field name="implied_ids" eval="[(4, ref('ai_chat.group_user'))]"/>
+        </record>
+
+        <record id="group_manufacturing_user" model="res.groups">
+            <field name="name">Manufacturing User</field>
+            <field name="sequence">30</field>
+            <field name="privilege_id" ref="ai_chat.privilege_ai_chat"/>
+            <field name="implied_ids" eval="[(4, ref('ai_chat.group_user'))]"/>
+        </record>
+    </data>
+</odoo>
