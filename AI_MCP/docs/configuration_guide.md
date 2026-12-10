@@ -29,52 +29,84 @@ Provide a reachable Redis 7 (or later) instance for the harness. For local devel
 
 ## 4. Configure the harness
 
-Create a local environment file from the example and install dependencies:
+The harness is configured with environment variables. For local development, put them in `harness/.env`; the dev command loads that file automatically. You only need to edit the Odoo connection, a shared secret, and at least one model/provider to get started.
+
+### Quick start (local development)
+
+From the harness directory:
 
 ```bash
-cd harness
 cp .env.example .env
 pnpm install
+# Start the Redis service from docker-compose.yml
+docker compose up -d redis
 ```
 
-Edit `harness/.env`. At minimum, set the two shared values below, model credentials and configuration, and the correct MCP URL for your network:
+Open `.env` and set these values:
 
-| Variable | Purpose |
+| Setting | What to enter |
 |---|---|
-| `MCP_INTERNAL_KEY` | Shared secret used when the harness calls the Odoo MCP endpoint. Must match `AI_CHAT_MCP_KEY` in the Odoo process environment. |
-| `MCP_URL` | Full URL to the Odoo MCP endpoint, normally `http://<odoo-host>:8069/ai_chat/mcp`. Use a hostname reachable **from the harness**. |
-| `MODELS_CONFIG` | JSON configuration for providers and available models, including provider API keys. |
-| `REDIS_HOST`, `REDIS_PORT` | Redis address reachable from the harness; defaults are `localhost` and `6379`. |
+| `MCP_INTERNAL_KEY` | A long random secret. Use the same value for Odoo's `AI_CHAT_MCP_KEY` and `AI_CHAT_API_KEY`. |
+| `MCP_URL` | Odoo MCP endpoint, usually `http://localhost:8069/ai_chat/mcp` when harness and Odoo run directly on the same machine. |
+| `MODELS_CONFIG` | A provider API key and at least one model supported by that provider (example below). |
 
-`MODELS_CONFIG` must be valid JSON and contain at least one provider and one model. Each provider has an `id`, `baseUrl`, and `apiKey`. The current model registry supports provider IDs `nvidia`, `gemini`, and `google` (the latter two use the Gemini client). Each model must identify a configured provider and include `modelId`, `displayName`, `capabilities` (`streaming`, `tools`, and positive `contextWindow`), positive `maxTokens`, `temperature` from 0 to 2, positive `timeoutMs`, and `isDefault`.
+For a minimal NVIDIA configuration, replace the existing `MODELS_CONFIG='...'` value in `.env` with this block. Use a real API key and a model ID enabled for your NVIDIA account:
 
-The checked-in example provides a complete JSON shape. Replace its sample model IDs and placeholder API keys with values valid for your provider account. Do not commit real credentials.
+```dotenv
+MODELS_CONFIG='{
+  "providers": [
+    {
+      "id": "nvidia",
+      "baseUrl": "https://integrate.api.nvidia.com/v1",
+      "apiKey": "YOUR_NVIDIA_API_KEY"
+    }
+  ],
+  "models": [
+    {
+      "providerId": "nvidia",
+      "modelId": "YOUR_NVIDIA_MODEL_ID",
+      "displayName": "My NVIDIA model",
+      "capabilities": { "streaming": true, "tools": true, "contextWindow": 4096 },
+      "maxTokens": 2048,
+      "temperature": 0.7,
+      "timeoutMs": 45000,
+      "isDefault": true
+    }
+  ]
+}'
+```
 
-Other available settings in `harness/.env.example` cover the HTTP port, logging, conversation TTL and limits, Redis authentication/TLS/retries, and MCP timeouts/cache TTL. The harness uses the defaults shown in that template when optional values are omitted.
+To use Gemini instead, set the provider `id` and model `providerId` to `gemini`, use `https://generativelanguage.googleapis.com/v1beta` as `baseUrl`, and provide a Gemini API key and valid Gemini model ID. You can add more models to the `models` array; set `isDefault` to `true` on the model selected by default. Keep each model's `contextWindow`, `maxTokens`, and `timeoutMs` appropriate for the model/provider.
 
-### Start the harness for development
-
-From `harness/`:
+Start the harness:
 
 ```bash
 pnpm dev
 ```
 
-The development script loads `.env`, starts the TypeScript server, and watches source files. The default port is `8080`; override it with `PORT` if needed. The `/health` endpoint is behind the same authentication middleware as the other harness routes, so provide both headers when checking it. For example, from the harness host, using a valid positive Odoo user ID:
+The default HTTP port is `8080` (`PORT` changes it). Check that it started using a valid Odoo user ID and the same shared secret:
 
 ```bash
-curl -H "X-API-Key: <your-MCP_INTERNAL_KEY>" \
+curl -H "X-API-Key: <shared-secret>" \
      -H "X-User-Id: <valid-Odoo-user-id>" \
      http://localhost:8080/health
 ```
 
-The response should contain `"status":"ok"`.
+The response should contain `"status":"ok"`. If startup reports invalid configuration, check that the JSON in `MODELS_CONFIG` is valid, that both provider and model are present, and that the model's `providerId` matches a provider `id`.
+
+### Network and optional settings
+
+`MCP_URL` must be reachable **from the harness**. `AI_CHAT_BACKEND_URL` (configured in the Odoo section below) must be reachable **from Odoo**. If they run in separate containers, do not use `localhost` for the other service; use the Compose service name or a reachable host address. The provided `docker-compose.yml` starts Redis only, not the harness or Odoo.
+
+Redis defaults to `localhost:6379`. If the harness itself runs in a container, set `REDIS_HOST` to the Redis service name (for example, `redis`) rather than `localhost`. The remaining options in `.env.example` are optional and have defaults for port, logging, Redis authentication/TLS/retries, conversation retention, and MCP timeouts/cache. Change them only when your deployment needs it.
+
+Do not commit `.env` or real provider/shared-secret credentials. For production, provide configuration through the deployment environment or secret manager rather than relying on a local `.env` file.
 
 > **Production note:** The current package's `start` script points to `dist/adapters/primary/express/main.js`, while the current TypeScript entry source is `src/container/main.ts`. Verify and correct the production build/start entrypoint before relying on `pnpm start` or the supplied Dockerfile for deployment. Production processes must receive their environment variables from the deployment environment; the `start` script does not load `.env`.
 
 ## 5. Configure the Odoo process
 
-The addon reads its settings from the environment of the running Odoo process. Copy `ai_chat/.env.example` as a reference, but note that the addon does **not** load a `.env` file itself. Configure these variables through the service manager, container environment, or other method used to launch Odoo:
+The addon reads settings from the environment of the running Odoo process using Python's `os.environ.get(...)`. **The addon does not load `.env` files.** Python's `os` module only reads variables already present in the process environment; it does not parse files. Configure these variables through the service manager, container environment (for example, Docker Compose `environment:` or `env_file:`), or other method used to launch Odoo. Restart Odoo after changing its environment.
 
 | Variable | Purpose |
 |---|---|
@@ -82,6 +114,28 @@ The addon reads its settings from the environment of the running Odoo process. C
 | `AI_CHAT_BACKEND_URL` | Base URL of the harness as reachable **from Odoo**, for example `http://harness-host:8080`. Do not append `/v1/chat`; the controller adds API paths. |
 | `AI_CHAT_API_KEY` | Key sent by Odoo to the harness as `X-API-Key`. It must match the harness `MCP_INTERNAL_KEY`, which the harness uses to authenticate Odoo proxy requests. |
 | `AI_KNOWLEDGE_ROOT` | Optional path containing Markdown knowledge documents. Defaults to `/mnt/ai_chat_knowledge`. If that directory contains a `markdown/` subdirectory, documents are searched there; otherwise Markdown files are read from the configured root. |
+
+For example, configure these in the Odoo service's environment (values shown are placeholders; use a strong secret and your actual network address):
+
+```yaml
+services:
+  odoo:
+    environment:
+      AI_CHAT_MCP_KEY: "${MCP_INTERNAL_KEY}"
+      AI_CHAT_BACKEND_URL: "http://harness:8080"
+      AI_CHAT_API_KEY: "${MCP_INTERNAL_KEY}"
+      AI_KNOWLEDGE_ROOT: "/mnt/ai_chat_knowledge"
+```
+
+
+If using Docker Compose `env_file`, provide a file path in the Compose service definition so Compose passes its values into the container. Do not expect a `.env` file placed in the addon directory to be read by Odoo automatically. Protect files containing secrets and do not commit real credentials.
+
+```yaml
+services:
+  odoo:
+    env_file:
+      - ./secrets/odoo.env
+```
 
 The two shared-key connections are:
 
@@ -96,7 +150,7 @@ Use the same strong, private value for these settings in both services. The Odoo
 
 - If both services run directly on one host, `localhost` may work for service-to-service URLs.
 - If Odoo and the harness run in separate containers, `localhost` inside one container refers to that container, not the other service. Use the appropriate container/service DNS name or host address.
-- `host.docker.internal` is an example used in the addon template and may not be available in every Linux/container setup. Replace it with an address that Odoo can resolve and reach.
+- `host.docker.internal` may be used as a host address in some container setups, but it is not available in every Linux/container setup. Replace it with an address that Odoo can resolve and reach.
 - Set `MCP_URL` from the harness's point of view and `AI_CHAT_BACKEND_URL` from Odoo's point of view; these can require different hostnames.
 
 ## 6. Verify the setup
