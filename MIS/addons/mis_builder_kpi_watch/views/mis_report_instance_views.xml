@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="mis_report_instance_view_form_kpi_watch" model="ir.ui.view">
+        <field name="name">mis.report.instance.view.form.kpi.watch</field>
+        <field name="model">mis.report.instance</field>
+        <field name="inherit_id" ref="mis_builder.mis_report_instance_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='buttons']" position="inside">
+                <button type="object"
+                        name="action_open_kpi_watch"
+                        string="Target Alerts"
+                        icon="fa-bell"
+                        class="btn"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

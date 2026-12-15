@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="mis_report_instance_view_form_change_analysis" model="ir.ui.view">
+        <field name="name">mis.report.instance.view.form.change_analysis</field>
+        <field name="model">mis.report.instance</field>
+        <field name="inherit_id" ref="mis_builder.mis_report_instance_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='buttons']" position="inside">
+                <button type="object"
+                        name="action_open_change_analysis"
+                        string="Change Analysis"
+                        class="btn"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

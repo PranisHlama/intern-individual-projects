@@ -1,0 +1,4 @@
+id,name,model_id,group_id/id,operation,domain
+access_mis_report_kpi_watch_reader,mis.report.kpi.watch reader,mis.report.kpi.watch,account.group_account_readonly,r,
+access_mis_report_kpi_watch_invoice,mis.report.kpi.watch invoicing reader,mis.report.kpi.watch,account.group_account_invoice,r,
+manage_mis_report_kpi_watch,mis.report.kpi.watch manager,mis.report.kpi.watch,account.group_account_manager,crud,

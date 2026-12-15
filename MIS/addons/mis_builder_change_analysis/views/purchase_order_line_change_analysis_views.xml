@@ -1,0 +1,18 @@
+<odoo>
+    <record id="purchase_order_line_change_analysis_list" model="ir.ui.view">
+        <field name="name">purchase.order.line.change_analysis.list</field>
+        <field name="model">purchase.order.line</field>
+        <field name="arch" type="xml">
+            <list string="Purchase Order Lines" create="false">
+                <field name="order_id"/>
+                <field name="partner_id" string="Vendor"/>
+                <field name="product_id"/>
+                <field name="product_qty" string="Quantity"/>
+                <field name="uom_id" string="Unit" groups="uom.group_uom"/>
+                <field name="price_unit" string="Unit Price"/>
+                <field name="price_total" string="Total" widget="monetary"/>
+                <field name="currency_id" column_invisible="True"/>
+            </list>
+        </field>
+    </record>
+</odoo>

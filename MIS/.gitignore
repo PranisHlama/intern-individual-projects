@@ -19,3 +19,8 @@ dist/
 build/
 coverage/
 *.log
+
+# Local Odoo files
+*.conf
+*.dump
+filestore/

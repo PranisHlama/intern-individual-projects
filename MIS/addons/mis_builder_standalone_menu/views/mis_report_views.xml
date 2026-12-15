@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- "Run Quick Report" on a report template.
+         MIS Builder already has a wizard for one-off reports
+         (mis.report.get_wizard_report_action), but no button opens it.
+         Reports made this way are temporary: they are listed under
+         "Last Reports Generated" and deleted automatically after 24 hours,
+         unless the user clicks "Save". -->
+    <record id="mis_report_view_form_quick_report" model="ir.ui.view">
+        <field name="name">mis.report.view.form.quick.report</field>
+        <field name="model">mis.report</field>
+        <field name="inherit_id" ref="mis_builder.mis_report_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="before">
+                <header>
+                    <button name="get_wizard_report_action"
+                            type="object"
+                            string="Run Quick Report"
+                            class="btn-primary"/>
+                </header>
+            </xpath>
+        </field>
+    </record>
+</odoo>
