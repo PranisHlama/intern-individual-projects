@@ -1,0 +1,2 @@
+# Deprecated in this Odoo fork (uses ir.access model records in XML)
+# Kept intentionally as placeholder; not loaded by manifest.
