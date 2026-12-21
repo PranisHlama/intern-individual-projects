@@ -1,0 +1,85 @@
+diff --git a/mis_builder/models/mis_report.py b/mis_builder/models/mis_report.py
+index 16f5390..41217f6 100644
+--- a/mis_builder/models/mis_report.py
++++ b/mis_builder/models/mis_report.py
+@@ -564,41 +564,51 @@ class MisReport(models.Model):
+             "SimpleArray": SimpleArray,
+         }
+ 
++    def _get_query_domain(
++        self, query, date_from, date_to, get_additional_query_filter=None
++    ):
++        self.ensure_one()
++        query_sudo = query.sudo()
++        eval_context = {
++            "env": self.env,
++            "time": safe_time,
++            "datetime": safe_datetime,
++            "dateutil": safe_dateutil,
++            # deprecated
++            "uid": self.env.uid,
++            "context": self.env.context,
++        }
++        domain = query.domain and safe_eval(query.domain, eval_context) or []
++        if get_additional_query_filter:
++            domain.extend(get_additional_query_filter(query))
++        if query_sudo.date_field.ttype == "date":
++            domain.extend(
++                [
++                    (query_sudo.date_field.name, ">=", date_from),
++                    (query_sudo.date_field.name, "<=", date_to),
++                ]
++            )
++        else:
++            tz = str(self.env["ir.fields.converter"]._input_tz())
++            datetime_from = _utc_midnight(date_from, tz)
++            datetime_to = _utc_midnight(date_to, tz, add_day=1)
++            domain.extend(
++                [
++                    (query_sudo.date_field.name, ">=", datetime_from),
++                    (query_sudo.date_field.name, "<", datetime_to),
++                ]
++            )
++        return domain
++
+     def _fetch_queries(self, date_from, date_to, get_additional_query_filter=None):
+         self.ensure_one()
+         res = {}
+         for query in self.query_ids:
+             query_sudo = query.sudo()
+             model = self.env[query_sudo.model_id.model]
+-            eval_context = {
+-                "env": self.env,
+-                "time": safe_time,
+-                "datetime": safe_datetime,
+-                "dateutil": safe_dateutil,
+-                # deprecated
+-                "uid": self.env.uid,
+-                "context": self.env.context,
+-            }
+-            domain = query.domain and safe_eval(query.domain, eval_context) or []
+-            if get_additional_query_filter:
+-                domain.extend(get_additional_query_filter(query))
+-            if query_sudo.date_field.ttype == "date":
+-                domain.extend(
+-                    [
+-                        (query_sudo.date_field.name, ">=", date_from),
+-                        (query_sudo.date_field.name, "<=", date_to),
+-                    ]
+-                )
+-            else:
+-                tz = str(self.env["ir.fields.converter"]._input_tz())
+-                datetime_from = _utc_midnight(date_from, tz)
+-                datetime_to = _utc_midnight(date_to, tz, add_day=1)
+-                domain.extend(
+-                    [
+-                        (query_sudo.date_field.name, ">=", datetime_from),
+-                        (query_sudo.date_field.name, "<", datetime_to),
+-                    ]
+-                )
++            domain = self._get_query_domain(
++                query, date_from, date_to, get_additional_query_filter
++            )
+             field_names = [f.name for f in query_sudo.field_ids]
+             all_stored = all(model._fields[f].store for f in field_names)
+             if not query.aggregate:

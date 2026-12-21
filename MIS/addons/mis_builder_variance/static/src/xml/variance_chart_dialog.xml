@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="mis_builder_variance.VarianceChartDialog">
+        <Dialog title="'Period Comparison Charts'" size="'xl'">
+            <div class="p-3">
+                <t t-if="this.state.loading">
+                    <div class="text-center text-muted">Loading comparison data...</div>
+                </t>
+                <t t-elif="!this.state.data.kpis.length">
+                    <div class="alert alert-info mb-0">No two-period KPI data is available for this report.</div>
+                </t>
+                <t t-else="">
+                    <h5>Period-over-period KPI values</h5>
+                    <p class="text-muted small">A missing value is not plotted as a zero-value bar.</p>
+                    <div style="height: 360px;"><canvas t-ref="this.barChart.ref"/></div>
+
+                    <hr class="my-4"/>
+                    <div class="d-flex align-items-center gap-3 mb-2">
+                        <h5 class="mb-0">Share of 2-month total</h5>
+                        <select class="form-select w-auto" t-on-change="this.onKpiChange">
+                            <t t-foreach="this.state.data.kpis" t-as="kpi" t-key="kpi_index">
+                                <option t-att-value="kpi_index" t-att-selected="kpi_index === this.state.selectedKpi">
+                                    <t t-esc="kpi.name"/>
+                                </option>
+                            </t>
+                        </select>
+                    </div>
+                    <p class="text-muted small">This pie shows each period's share of the selected KPI's combined two-period total; use the bar chart for comparison.</p>
+                    <t t-if="this.pieStatus.type === 'ready'">
+                        <div style="height: 320px;"><canvas t-ref="this.pieChart.ref"/></div>
+                    </t>
+                    <t t-else="">
+                        <div class="alert alert-info mb-0"><t t-esc="this.pieStatus.message"/></div>
+                    </t>
+                </t>
+            </div>
+        </Dialog>
+    </t>
+</templates>

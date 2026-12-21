@@ -1,0 +1,287 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="mis_builder_change_analysis.ChangeAnalysisDialog">
+        <Dialog title="'Change Analysis'" size="'xl'">
+            <div class="p-3">
+                <t t-if="this.state.loading">
+                    <div class="text-center text-muted" role="status">
+                        <span class="fa fa-spinner fa-spin me-2"/>
+                        Loading contribution data...
+                    </div>
+                </t>
+                <t t-if="this.state.error">
+                    <div class="alert alert-danger" role="alert">
+                        <t t-out="this.state.error"/>
+                    </div>
+                </t>
+                <t t-if="this.state.options">
+                    <p class="text-muted">
+                        <t t-out="this.selectedPeriods[0]?.name"/>
+                        (<t t-out="this.selectedPeriods[0]?.date_from"/> –
+                        <t t-out="this.selectedPeriods[0]?.date_to"/>)
+                        <span class="mx-2">→</span>
+                        <t t-out="this.selectedPeriods[1]?.name"/>
+                        (<t t-out="this.selectedPeriods[1]?.date_from"/> –
+                        <t t-out="this.selectedPeriods[1]?.date_to"/>)
+                    </p>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                        <select class="form-select w-auto"
+                                aria-label="KPI"
+                                t-on-change="this.onKpiChange">
+                            <t t-foreach="this.state.options.kpis" t-as="kpi" t-key="kpi.name">
+                                <option t-att-value="kpi.name"
+                                        t-att-selected="kpi.name === this.state.kpiName">
+                                    <t t-out="kpi.label"/>
+                                </option>
+                            </t>
+                        </select>
+                        <select class="form-select w-auto"
+                                aria-label="Previous period"
+                                t-on-change="(ev) => this.onPeriodChange(ev, 0)">
+                            <t t-foreach="this.state.options.periods" t-as="period" t-key="period.id">
+                                <option t-att-value="period.id"
+                                        t-att-selected="period.id === this.state.periodIds[0]"
+                                        t-att-disabled="period.id === this.state.periodIds[1]">
+                                    <t t-out="period.name"/>
+                                </option>
+                            </t>
+                        </select>
+                        <select class="form-select w-auto"
+                                aria-label="Current period"
+                                t-on-change="(ev) => this.onPeriodChange(ev, 1)">
+                            <t t-foreach="this.state.options.periods" t-as="period" t-key="period.id">
+                                <option t-att-value="period.id"
+                                        t-att-selected="period.id === this.state.periodIds[1]"
+                                        t-att-disabled="period.id === this.state.periodIds[0]">
+                                    <t t-out="period.name"/>
+                                </option>
+                            </t>
+                        </select>
+                        <div class="btn-group" role="group" aria-label="Dimension">
+                            <button type="button" class="btn"
+                                    t-att-class="this.state.dimension === 'vendor' ? 'btn-primary' : 'btn-outline-primary'"
+                                    t-on-click="() => this.onDimensionChange('vendor')">
+                                By vendor
+                            </button>
+                            <button type="button" class="btn"
+                                    t-att-disabled="!this.selectedKpi?.dimensions.includes('product')"
+                                    t-att-class="this.state.dimension === 'product' ? 'btn-primary' : 'btn-outline-primary'"
+                                    t-on-click="() => this.onDimensionChange('product')">
+                                By product
+                            </button>
+                        </div>
+                    </div>
+                </t>
+                <div t-if="this.state.options and !this.state.options.kpis.length"
+                     class="alert alert-info" role="status">
+                    No supported KPIs are available for this report.
+                </div>
+                <t t-if="this.state.data">
+                    <t t-if="this.headline">
+                        <div class="alert alert-light border fs-5" role="status">
+                            <t t-out="this.headline"/>
+                        </div>
+                    </t>
+                    <div t-if="this.state.data.warnings.length" class="alert alert-warning" role="alert">
+                        <ul class="mb-0">
+                            <t t-foreach="this.state.data.warnings" t-as="warning" t-key="warning_index">
+                                <li><t t-out="warning"/></li>
+                            </t>
+                        </ul>
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col">
+                            <div class="card h-100"><div class="card-body">
+                                <div class="text-muted">Previous</div>
+                                <div class="fs-4"><t t-out="this.format(this.state.data.total.value0)"/></div>
+                            </div></div>
+                        </div>
+                        <div class="col">
+                            <div class="card h-100"><div class="card-body">
+                                <div class="text-muted">Current</div>
+                                <div class="fs-4"><t t-out="this.format(this.state.data.total.value1)"/></div>
+                            </div></div>
+                        </div>
+                        <div class="col">
+                            <div class="card h-100"><div class="card-body">
+                                <div class="text-muted">Change</div>
+                                <div class="fs-4"><t t-out="this.formatSigned(this.state.data.total.delta)"/></div>
+                                <small t-if="this.state.data.total.delta_ratio !== null" class="text-muted">
+                                    <t t-out="this.formatSignedPercent(this.state.data.total.delta_ratio)"/>
+                                </small>
+                            </div></div>
+                        </div>
+                        <t t-if="!this.isCount">
+                            <div class="col">
+                                <div class="card h-100"><div class="card-body">
+                                    <div class="text-muted">Volume effect</div>
+                                    <div class="fs-4"><t t-out="this.formatSigned(this.state.data.total.volume)"/></div>
+                                </div></div>
+                            </div>
+                            <div class="col">
+                                <div class="card h-100"><div class="card-body">
+                                    <div class="text-muted">Price effect</div>
+                                    <div class="fs-4"><t t-out="this.formatSigned(this.state.data.total.price)"/></div>
+                                </div></div>
+                            </div>
+                        </t>
+                    </div>
+                    <t t-if="this.state.data.rows.length">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h5 class="mb-0">Largest contributions</h5>
+                            <small t-if="this.hasMoreChartRows" class="text-muted">
+                                Top 8 of <t t-out="this.state.data.rows.length"/>
+                            </small>
+                        </div>
+                        <div style="height: 320px;" class="mb-4">
+                            <ChangeAnalysisChart config="this.getChartConfig()"/>
+                        </div>
+                    </t>
+                </t>
+                <section t-if="this.managementInsight"
+                         class="card border-primary-subtle mb-4"
+                         aria-label="Management Insight &amp; Recommendation">
+                    <div class="card-header bg-light">
+                        <h5 class="mb-0">Management Insight &amp; Recommendation</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <h6>Management Insight</h6>
+                            <p class="mb-0" role="status">
+                                <t t-out="this.managementInsight.summary"/>
+                            </p>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <h6>Main Contributor</h6>
+                                <t t-if="this.managementInsight.main_contributor">
+                                    <div class="fw-semibold">
+                                        <t t-out="this.managementInsight.main_contributor.label"/>
+                                    </div>
+                                    <small class="text-muted">
+                                        <t t-out="this.managementInsight.main_contributor.direction"/>
+                                        <t t-out="this.isCount ? ' orders' : ' spending'"/>
+                                        by
+                                        <t t-out="this.format(Math.abs(this.managementInsight.main_contributor.delta))"/>
+                                        <t t-if="this.managementInsight.main_contributor.share !== null">
+                                            (<t t-out="this.formatShare(this.managementInsight.main_contributor.share)"/>
+                                            of net change<t t-if="this.managementInsight.main_contributor.share &lt; 0">, offset</t>)
+                                        </t>
+                                    </small>
+                                </t>
+                                <span t-else="" class="text-muted">No significant contributor is available.</span>
+                            </div>
+                            <div class="col-md-4">
+                                <h6>Key Factor</h6>
+                                <div class="fw-semibold">
+                                    <t t-out="this.managementInsight.key_factor.label"/>
+                                </div>
+                                <small t-if="this.managementInsight.key_factor.value !== null"
+                                       class="text-muted">
+                                    <t t-out="this.formatSigned(this.managementInsight.key_factor.value)"/>
+                                </small>
+                                <small t-else="" class="text-muted">
+                                    <t t-if="this.managementInsight.key_factor.label === 'Similar impact'">
+                                        The effects had a similar impact.
+                                    </t>
+                                    <t t-elif="this.isCount">
+                                        Price and volume effects are not available for count KPIs.
+                                    </t>
+                                    <t t-else="">Reliable price and volume effects are not available.</t>
+                                </small>
+                            </div>
+                        </div>
+                        <div class="alert alert-info mb-0" role="note">
+                            <h6>Recommended Action</h6>
+                            <p class="mb-0"><t t-out="this.managementInsight.recommended_action"/></p>
+                            <small class="text-muted">This is a suggestion based on contribution patterns, not proof of business cause.</small>
+                        </div>
+                    </div>
+                </section>
+                <t t-if="this.state.data">
+                    <t t-if="this.state.data.rows.length">
+                        <h5>Contributor ranking</h5>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle">
+                                <thead>
+                                    <tr>
+                                        <th>Contributor</th><th>Status</th>
+                                        <th class="text-end">Previous</th><th class="text-end">Current</th>
+                                        <th class="text-end">Change</th><th class="text-end">Share of change</th>
+                                        <th t-if="!this.isCount" class="text-end">Volume</th>
+                                        <th t-if="!this.isCount" class="text-end">Price</th>
+                                        <th>Records</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <t t-foreach="this.state.data.rows" t-as="row" t-key="this.getRowKey(row)">
+                                        <tr>
+                                            <td>
+                                                <button type="button" class="btn btn-link btn-sm p-0 me-1"
+                                                        t-att-aria-expanded="this.isExpanded(row)"
+                                                        t-on-click="() => this.toggleExpanded(row)">
+                                                    <i t-att-class="this.isExpanded(row) ? 'fa fa-chevron-down' : 'fa fa-chevron-right'"/>
+                                                </button>
+                                                <t t-out="row.label"/>
+                                            </td>
+                                            <td><span class="badge" t-att-class="this.getStatusClass(row.status)"><t t-out="this.statusLabel(row.status)"/></span></td>
+                                            <td class="text-end"><t t-out="this.format(this.isCount ? row.count0 : row.a0)"/></td>
+                                            <td class="text-end"><t t-out="this.format(this.isCount ? row.count1 : row.a1)"/></td>
+                                            <td class="text-end"><t t-out="this.formatSigned(row.delta)"/></td>
+                                            <td class="text-end"><t t-out="this.formatShare(row.share)"/></td>
+                                            <td t-if="!this.isCount" class="text-end"><t t-out="this.formatSigned(row.volume)"/></td>
+                                            <td t-if="!this.isCount" class="text-end"><t t-out="this.formatSigned(row.price)"/></td>
+                                            <td class="text-nowrap">
+                                                <button type="button" class="btn btn-outline-secondary btn-sm me-1"
+                                                        t-on-click="() => this.openRecords(row, 0)">Prev</button>
+                                                <button type="button" class="btn btn-outline-secondary btn-sm"
+                                                        t-on-click="() => this.openRecords(row, 1)">Curr</button>
+                                            </td>
+                                        </tr>
+                                        <tr t-if="this.isExpanded(row)">
+                                            <td t-att-colspan="this.isCount ? 7 : 9" class="bg-light">
+                                                <div t-if="row.children.length" class="table-responsive">
+                                                    <table class="table table-sm mb-0">
+                                                        <thead>
+                                                            <tr>
+                                                                <th>Contributor</th><th>Status</th><th>Quantity</th><th>Average price</th>
+                                                                <th class="text-end">Previous</th><th class="text-end">Current</th>
+                                                                <th class="text-end">Change</th><th class="text-end">Share</th>
+                                                                <th class="text-end">Volume</th><th class="text-end">Price</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            <tr t-foreach="row.children" t-as="child" t-key="child.id">
+                                                                <td><t t-out="child.label"/></td>
+                                                                <td><span class="badge" t-att-class="this.getStatusClass(child.status)"><t t-out="this.statusLabel(child.status)"/></span></td>
+                                                                <td><t t-out="this.formatQuantity(child.q0)"/> → <t t-out="this.formatQuantity(child.q1)"/></td>
+                                                                <td><t t-out="this.formatOptionalPrice(child.p0)"/> → <t t-out="this.formatOptionalPrice(child.p1)"/></td>
+                                                                <td class="text-end"><t t-out="this.format(child.a0)"/></td>
+                                                                <td class="text-end"><t t-out="this.format(child.a1)"/></td>
+                                                                <td class="text-end"><t t-out="this.formatSigned(child.delta)"/></td>
+                                                                <td class="text-end"><t t-out="this.formatShare(child.share)"/></td>
+                                                                <td class="text-end"><t t-out="this.formatSigned(child.volume)"/></td>
+                                                                <td class="text-end"><t t-out="this.formatSigned(child.price)"/></td>
+                                                            </tr>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                                <span t-else="" class="text-muted">No detail rows.</span>
+                                            </td>
+                                        </tr>
+                                    </t>
+                                </tbody>
+                            </table>
+                        </div>
+                    </t>
+                    <div t-else="" class="alert alert-info mb-0" role="status">
+                        No contribution rows are available for these periods.
+                    </div>
+                </t>
+            </div>
+        </Dialog>
+    </t>
+    <t t-name="mis_builder_change_analysis.ChangeAnalysisChart">
+        <canvas t-ref="this.chart.ref"/>
+    </t>
+</templates>
