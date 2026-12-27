@@ -314,7 +314,17 @@ class DmsSecurityMixin(models.AbstractModel):
 
     def write(self, vals):
         self._check_access_dms_record("write")
-        return super().write(vals)
+        if self._directory_field not in vals:
+            return super().write(vals)
+        old_directories = {record.id: record[self._directory_field] for record in self}
+        res = super().write(vals)
+        # Moving a record needs the same access as creating it in the new directory
+        moved = self.filtered(
+            lambda record: record[self._directory_field] != old_directories[record.id]
+        )
+        moved.flush_recordset()
+        moved._check_access_dms_record("create")
+        return res
 
     def unlink(self):
         self._check_access_dms_record("unlink")
