@@ -140,6 +140,63 @@ class FileFilestoreTestCase(StorageFileBaseCase):
                 }
             )
 
+    def _create_user_a_directory(self, name, parent=False, **permissions):
+        group = self.access_group_model.create(
+            {
+                "name": name,
+                "explicit_user_ids": [(6, 0, [self.user_a.id])],
+                **permissions,
+            }
+        )
+        return self.directory_model.create(
+            {
+                "name": name,
+                "is_root_directory": not parent,
+                "parent_id": parent and parent.id,
+                "storage_id": self.storage.id,
+                "inherit_group_ids": False,
+                "group_ids": [(6, 0, group.ids)],
+            }
+        )
+
+    @mute_logger("odoo.addons.base.models.ir_rule", "odoo.models")
+    def test_reader_cannot_write_file(self):
+        directory = self._create_user_a_directory("Reader")
+        file = self.create_file(directory=directory).with_user(self.user_a)
+        file.check_access("read")
+        self.assertFalse(file.permission_write)
+        with self.assertRaises(AccessError):
+            file.write({"name": "renamed"})
+
+    @mute_logger("odoo.addons.base.models.ir_rule", "odoo.models")
+    def test_move_needs_create_access_in_target(self):
+        editor = {"perm_create": True, "perm_write": True}
+        draft = self._create_user_a_directory("Draft", **editor)
+        other = self._create_user_a_directory("Other", **editor)
+        approved = self._create_user_a_directory("Approved")
+        # Create access to the parent must not open a restricted subdirectory
+        approved_sub = self._create_user_a_directory("Approved sub", parent=draft)
+        file = self.create_file(directory=draft).with_user(self.user_a)
+        for target in (approved, approved_sub):
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                file.write({"directory_id": target.id})
+            wizard = self.env["wizard.dms.file.move"].with_user(self.user_a)
+            wizard = wizard.with_context(active_ids=file.ids)
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                wizard.create({"directory_id": target.id}).process()
+        self.env.invalidate_all()
+        self.assertEqual(file.directory_id, draft)
+        file.write({"directory_id": other.id})
+        self.assertEqual(file.directory_id, other)
+        # The same holds for moving a directory with its files
+        sub = self._create_user_a_directory("Sub", parent=draft, **editor)
+        sub = sub.with_user(self.user_a)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            sub.write({"parent_id": approved.id})
+        self.env.invalidate_all()
+        sub.write({"parent_id": other.id})
+        self.assertEqual(sub.parent_id, other)
+
     @users("user-a")
     def test_permission_search_polarity(self):
         """A negated permission search must be the complement of the positive
